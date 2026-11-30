@@ -3,9 +3,11 @@
 // the MODEL_CARD's dataset License line is the only place it is recorded
 // (https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md).
 //
+// Runs automatically before build-release (see package.json).
 // Usage: node web/scripts/update-voice-licenses.mjs
-// Review the diff afterwards: cards are free-form, and unrecognized license
-// text is reported so OVERRIDES or normalize() can be extended.
+// Cards are free-form. Unrecognized license text is reported as a warning and
+// the voice falls back to "See license" (a link to its card), so the build
+// still succeeds; extend OVERRIDES or normalize() to label it properly.
 
 import { writeFile } from "node:fs/promises"
 
@@ -30,6 +32,9 @@ const OVERRIDES = {
   "is_IS-steinn-medium": "CC BY 4.0",
   "is_IS-ugla-medium": "CC BY 4.0",
   "it_IT-paola-medium": "CC0",
+  // Cards explain the license in a sentence.
+  "en_US-arctic-medium": "CMU license, partly unlicensed",
+  "fa_IR-magnoliasis-medium": "License unknown",
 }
 
 function normalize(text) {
@@ -43,7 +48,7 @@ function normalize(text) {
     [/by-nc\/4\.0|^cc[ -]by-nc[ -]4\.0/i, "CC BY-NC 4.0"],
     [/by-sa\/4\.0|^cc[ -]by-sa[ -]4\.0|^attribution-sharealike 4\.0/i, "CC BY-SA 4.0"],
     [/^cc by-sa 3\.0 es/i, "CC BY-SA 3.0 ES"],
-    [/by\/4\.0|^cc[ -]by[ -]4\.0|^creative commons attribution 4\.0/i, "CC BY 4.0"],
+    [/by\/4\.0|^cc[ -]by[ -]4\.0|^(creative commons )?attribution 4\.0( international)?$/i, "CC BY 4.0"],
     [/by\/3\.0/i, "CC BY 3.0"],
     [/^cc-by$/i, "CC BY"],
     [/^apache[ -]2\.0|LICENSE-2\.0/i, "Apache 2.0"],
