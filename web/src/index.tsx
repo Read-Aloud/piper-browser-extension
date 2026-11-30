@@ -11,6 +11,7 @@ import { makeSynthesizer } from "./synthesizer"
 import { MyVoice, PcmData, PlayAudio } from "./types"
 import { immediate, makeWav } from "./utils"
 import voiceLicenses from "./voice-licenses.json"
+import commercialVoices from "./commercial-voices.json"
 
 ReactDOM.createRoot(document.getElementById("app")!).render(<App />)
 
@@ -367,7 +368,11 @@ function App() {
                 </p>
                 <p>
                   Each voice has its own license, shown in the License column and linked to its model card.
-                  Generated audio may be subject to the voice's license.
+                  Voices marked <span className="badge text-bg-success">Commercial OK</span> are listed by the Piper project
+                  as <a target="_blank" href={commercialVoices.source}>allowed for commercial use</a> of generated audio;
+                  some licenses still ask you to credit the dataset.
+                  Several of these voices were retrained in late 2026, so if you installed one before then, delete and reinstall it.
+                  For all other voices, check the license before using audio commercially.
                 </p>
               </div>
             </div>
@@ -742,12 +747,20 @@ function pickLanguage(saved: string|null, languages: MyVoice["language"][]): str
 
 
 
+const commercialVoiceSet = new Set(commercialVoices.voices)
+
 function VoiceLicense({voice}: {voice: MyVoice}) {
   const cardFile = Object.keys(voice.files).find(x => x.endsWith("/MODEL_CARD"))
   if (!cardFile) return null
   const license = (voiceLicenses as Record<string, string>)[voice.key] ?? "See license"
   return (
-    <a target="_blank" href={config.repoUrl + cardFile} title="Voice license (model card)">{license}</a>
+    <>
+      <a target="_blank" href={config.repoUrl + cardFile} title="Voice license (model card)">{license}</a>
+      {commercialVoiceSet.has(voice.key) &&
+        <a target="_blank" href={commercialVoices.source} className="badge text-bg-success text-decoration-none ms-1 tip"
+          data-tip="Listed by the Piper project as allowed for commercial use (COMMERCIAL_USE.md)">Commercial OK</a>
+      }
+    </>
   )
 }
 
