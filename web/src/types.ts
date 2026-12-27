@@ -58,6 +58,8 @@ export interface ModelConfig {
   readonly phoneme_type?: PhonemeType
   readonly phoneme_map?: Record<string, readonly string[]>
   readonly phoneme_id_map?: Record<string, readonly number[]>
+  /** Piper 1.5+: runs of codepoints (e.g. ["a","ɪ"]) the model was trained to see as one phoneme */
+  readonly vowel_clusters?: ReadonlyArray<readonly string[]>
 }
 
 export interface PcmData {
