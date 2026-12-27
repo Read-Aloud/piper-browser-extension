@@ -64,6 +64,7 @@ async function batchPhonemize(texts: string[], lang: string, phonemeType: Phonem
 export function makePhonemizer(modelConfig: ModelConfig) {
   const phonemeType = modelConfig.phoneme_type ?? config.defaults.phonemeType
   const sentenceSilenceSeconds = config.defaults.sentenceSilenceSeconds
+  const vowelClusters = makeVowelClusterMerger(modelConfig.vowel_clusters)
 
   return {
     async batchPhonemize(texts: string[]): Promise<Phrase[][]> {
@@ -73,7 +74,7 @@ export function makePhonemizer(modelConfig: ModelConfig) {
       return results.map(result => {
         const sentences = result.phonemes
           .map(phonemes => ({
-            phonemes,
+            phonemes: vowelClusters ? vowelClusters(phonemes) : phonemes,
             silenceSeconds: sentenceSilenceSeconds
           }))
 
@@ -89,6 +90,39 @@ export function makePhonemizer(modelConfig: ModelConfig) {
           }))
       })
     }
+  }
+}
+
+
+//port of _merge_known_vowel_clusters in piper1-gpl's phonemize_espeak.py:
+//voices trained with Piper 1.5+ may list vowel_clusters in their config, and expect
+//each cluster (e.g. the diphthong "aɪ") fed to the model as its own phoneme id
+export function makeVowelClusterMerger(clusters: ModelConfig["vowel_clusters"]) {
+  if (!clusters?.length) return undefined
+  const keys = new Set(clusters.map(cluster => cluster.join("\u0000")))
+  const maxLen = Math.max(...clusters.map(cluster => cluster.length))
+
+  return function(phonemes: readonly string[]): string[] {
+    const out = [] as string[]
+    let i = 0
+    while (i < phonemes.length) {
+      let matchLen = 0
+      for (let n = Math.min(maxLen, phonemes.length - i); n > 1; n--) {
+        if (keys.has(phonemes.slice(i, i + n).join("\u0000"))) {
+          matchLen = n
+          break
+        }
+      }
+      if (matchLen) {
+        out.push(phonemes.slice(i, i + matchLen).join(""))
+        i += matchLen
+      }
+      else {
+        out.push(phonemes[i])
+        i++
+      }
+    }
+    return out
   }
 }
 
