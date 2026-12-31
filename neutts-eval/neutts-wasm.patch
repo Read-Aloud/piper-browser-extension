@@ -33,6 +33,72 @@ index 7ed8498..d85cbdc 100644
  #endif
          ".text\n");
 +#endif
+diff --git a/runtime/src/runtime/models/minitts/ops.cpp b/runtime/src/runtime/models/minitts/ops.cpp
+index 25884e2..b562511 100644
+--- a/runtime/src/runtime/models/minitts/ops.cpp
++++ b/runtime/src/runtime/models/minitts/ops.cpp
+@@ -147,6 +147,13 @@ void snake_op(ggml_tensor * dst, const ggml_tensor * x, const ggml_tensor * alph
+                 const __m256 s = v_sinf(_mm256_mul_ps(_mm256_loadu_ps(al + c), v));
+                 _mm256_storeu_ps(out + t * C + c, _mm256_add_ps(v, _mm256_mul_ps(_mm256_loadu_ps(iv + c), _mm256_mul_ps(s, s))));
+             }
++#elif defined(MTTS_OPS_WASM)
++        if (fast)
++            for (; c + 4 <= C; c += 4) {
++                const v128_t v = wasm_v128_load(in + t * C + c);
++                const v128_t s = v_sinf(wasm_f32x4_mul(wasm_v128_load(al + c), v));
++                wasm_v128_store(out + t * C + c, wasm_f32x4_add(v, wasm_f32x4_mul(wasm_v128_load(iv + c), wasm_f32x4_mul(s, s))));
++            }
+ #endif
+         for (; c < C; ++c) {
+             const float v = in[t * C + c];
+diff --git a/runtime/src/runtime/models/minitts/vmath.h b/runtime/src/runtime/models/minitts/vmath.h
+index 9fa3458..97a889a 100644
+--- a/runtime/src/runtime/models/minitts/vmath.h
++++ b/runtime/src/runtime/models/minitts/vmath.h
+@@ -20,6 +20,9 @@
+ #elif defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
+ #define MTTS_OPS_AVX2 1
+ #include <immintrin.h>
++#elif defined(__wasm_simd128__)
++#define MTTS_OPS_WASM 1
++#include <wasm_simd128.h>
+ #endif
+ 
+ namespace minitts::ops {
+@@ -125,4 +128,33 @@ inline __m256 v_sinf(__m256 x) {
+ 
+ #endif
+ 
++#if defined(MTTS_OPS_WASM)
++
++// Read Aloud: WebAssembly SIMD port of the NEON v_sinf (no fused multiply-add)
++inline v128_t v_sinf(v128_t x) {
++    const v128_t n = wasm_f32x4_nearest(wasm_f32x4_mul(x, wasm_f32x4_splat(0x1.45f306p-2f)));
++    const v128_t odd = wasm_i32x4_shl(wasm_i32x4_trunc_sat_f32x4(n), 31);
++    v128_t r = wasm_f32x4_sub(x, wasm_f32x4_mul(wasm_f32x4_splat(0x1.921fb6p+1f), n));
++    r = wasm_f32x4_sub(r, wasm_f32x4_mul(wasm_f32x4_splat(-0x1.777a5cp-24f), n));
++    r = wasm_f32x4_sub(r, wasm_f32x4_mul(wasm_f32x4_splat(-0x1.ee59dap-49f), n));
++    const v128_t r2 = wasm_f32x4_mul(r, r);
++    v128_t y = wasm_f32x4_add(wasm_f32x4_splat(-0x1.9f42eap-13f), wasm_f32x4_mul(wasm_f32x4_splat(0x1.5b2e76p-19f), r2));
++    y = wasm_f32x4_add(wasm_f32x4_splat(0x1.110df4p-7f), wasm_f32x4_mul(y, r2));
++    y = wasm_f32x4_add(wasm_f32x4_splat(-0x1.555548p-3f), wasm_f32x4_mul(y, r2));
++    y = wasm_f32x4_add(r, wasm_f32x4_mul(wasm_f32x4_mul(y, r2), r));
++    y = wasm_v128_xor(y, odd);
++    const v128_t big = wasm_f32x4_ge(wasm_f32x4_abs(x), wasm_f32x4_splat(0x1p20f));
++    if (wasm_v128_any_true(big)) {
++        float xs[4], ys[4];
++        wasm_v128_store(xs, x);
++        wasm_v128_store(ys, y);
++        for (int i = 0; i < 4; ++i)
++            if (std::fabs(xs[i]) >= 0x1p20f) ys[i] = std::sin(xs[i]);
++        y = wasm_v128_load(ys);
++    }
++    return y;
++}
++
++#endif
++
+ }   // namespace minitts::ops
 diff --git a/runtime/src/runtime/src/matmul_chain.cpp b/runtime/src/runtime/src/matmul_chain.cpp
 index 4b4a01e..1ebccd3 100644
 --- a/runtime/src/runtime/src/matmul_chain.cpp
