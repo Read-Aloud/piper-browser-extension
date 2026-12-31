@@ -33,6 +33,139 @@ index 7ed8498..d85cbdc 100644
  #endif
          ".text\n");
 +#endif
+diff --git a/runtime/src/runtime/src/matmul_chain.cpp b/runtime/src/runtime/src/matmul_chain.cpp
+index 4b4a01e..1ebccd3 100644
+--- a/runtime/src/runtime/src/matmul_chain.cpp
++++ b/runtime/src/runtime/src/matmul_chain.cpp
+@@ -28,6 +28,18 @@ extern "C" int neurun_q8_0_x86_isa(void);
+ #define NEURUN_CHAIN_T_Z __attribute__((target("avx512f")))
+ #endif
+ #endif
++#if defined(__wasm_simd128__)
++#define NEURUN_CHAIN_WASM 1
++#include <wasm_simd128.h>
++#if defined(__wasm_relaxed_simd__)
++#define NEURUN_WMADD(a, b, c) wasm_f32x4_relaxed_madd(a, b, c)
++#else
++#define NEURUN_WMADD(a, b, c) wasm_f32x4_add(c, wasm_f32x4_mul(a, b))
++#endif
++#define NEURUN_SFMA(x, w, v) ((x) * (w) + (v))
++#else
++#define NEURUN_SFMA(x, w, v) std::fma(x, w, v)
++#endif
+ 
+ namespace neurun::chain {
+ 
+@@ -130,6 +142,35 @@ void panel_neon(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+ }
+ #endif
+ 
++#ifdef NEURUN_CHAIN_WASM
++// Read Aloud: WebAssembly SIMD version of panel_neon (std::fma is a library call in WASM)
++void panel_wasm(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t ncols, int64_t rows) {
++    for (int64_t t0 = 0; t0 < ncols; t0 += 8)
++        for (int64_t o0 = 0; o0 < rows; o0 += 8) {
++            v128_t a[8][2];
++            for (int c = 0; c < 8; ++c)
++                for (int v = 0; v < 2; ++v) a[c][v] = wasm_v128_load(out + (t0 + c) * 32 + o0 + 4 * v);
++            for (int s = 0; s < nseg; ++s) {
++                const float * xp = segs[s].XT + t0, * wp = segs[s].WT + o0;
++                for (int64_t k = 0; k < segs[s].K; ++k, xp += ldx, wp += 32) {
++                    const v128_t w0 = wasm_v128_load(wp), w1 = wasm_v128_load(wp + 4);
++#define NEURUN_CHAIN_W(c)                                   \
++    {                                                       \
++        const v128_t xv = wasm_v128_load32_splat(xp + c);  \
++        a[c][0] = NEURUN_WMADD(w0, xv, a[c][0]);            \
++        a[c][1] = NEURUN_WMADD(w1, xv, a[c][1]);            \
++    }
++                    NEURUN_CHAIN_W(0) NEURUN_CHAIN_W(1) NEURUN_CHAIN_W(2) NEURUN_CHAIN_W(3)
++                    NEURUN_CHAIN_W(4) NEURUN_CHAIN_W(5) NEURUN_CHAIN_W(6) NEURUN_CHAIN_W(7)
++#undef NEURUN_CHAIN_W
++                }
++            }
++            for (int c = 0; c < 8; ++c)
++                for (int v = 0; v < 2; ++v) wasm_v128_store(out + (t0 + c) * 32 + o0 + 4 * v, a[c][v]);
++        }
++}
++#endif
++
+ #ifdef NEURUN_CHAIN_AVX2
+ 
+ template <int C, int V>
+@@ -282,6 +323,27 @@ void panel_thin(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+             vst1q_f32(v, a);
+             for (int i = 0; i < 4; ++i) out[(t + i) * 32 + o] = v[i];
+         }
++#elif defined(NEURUN_CHAIN_WASM)
++        for (; t + 16 <= ncols; t += 16) {
++            float v[16];
++            for (int i = 0; i < 16; ++i) v[i] = out[(t + i) * 32 + o];
++            v128_t a0 = wasm_v128_load(v), a1 = wasm_v128_load(v + 4), a2 = wasm_v128_load(v + 8), a3 = wasm_v128_load(v + 12);
++            for (int s = 0; s < nseg; ++s) {
++                const float * xp = segs[s].XT + t, * wp = segs[s].WT + o;
++                for (int64_t k = 0; k < segs[s].K; ++k, xp += ldx, wp += 32) {
++                    const v128_t wv = wasm_f32x4_splat(*wp);
++                    a0 = NEURUN_WMADD(wasm_v128_load(xp), wv, a0);
++                    a1 = NEURUN_WMADD(wasm_v128_load(xp + 4), wv, a1);
++                    a2 = NEURUN_WMADD(wasm_v128_load(xp + 8), wv, a2);
++                    a3 = NEURUN_WMADD(wasm_v128_load(xp + 12), wv, a3);
++                }
++            }
++            wasm_v128_store(v, a0);
++            wasm_v128_store(v + 4, a1);
++            wasm_v128_store(v + 8, a2);
++            wasm_v128_store(v + 12, a3);
++            for (int i = 0; i < 16; ++i) out[(t + i) * 32 + o] = v[i];
++        }
+ #elif defined(NEURUN_CHAIN_AVX2)
+         for (; t + 64 <= ncols; t += 64) thin_avx2<8>(segs, nseg, ldx, out, t, o);
+         for (; t + 8 <= ncols; t += 8) thin_avx2<1>(segs, nseg, ldx, out, t, o);
+@@ -289,13 +351,13 @@ void panel_thin(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+         for (; t < ncols; ++t) {
+             float v = out[t * 32 + o];
+             for (int s = 0; s < nseg; ++s)
+-                for (int64_t k = 0; k < segs[s].K; ++k) v = std::fma(segs[s].XT[k * ldx + t], segs[s].WT[k * 32 + o], v);
++                for (int64_t k = 0; k < segs[s].K; ++k) v = NEURUN_SFMA(segs[s].XT[k * ldx + t], segs[s].WT[k * 32 + o], v);
+             out[t * 32 + o] = v;
+         }
+     }
+ }
+ 
+-enum class Panel { scalar, neon, avx2, avx512, sme, thin };
++enum class Panel { scalar, neon, avx2, avx512, sme, thin, wasm };
+ 
+ void run_panel(Panel p, const Seg * segs, int nseg, int64_t ldx, float * out, int64_t ncols, int64_t rows, bool load) {
+ #if NEURUN_CHAIN_SME
+@@ -306,6 +368,9 @@ void run_panel(Panel p, const Seg * segs, int nseg, int64_t ldx, float * out, in
+ #endif
+     if (!load) std::memset(out, 0, (size_t) ncols * 32 * sizeof(float));
+     switch (p) {
++#ifdef NEURUN_CHAIN_WASM
++        case Panel::wasm: panel_wasm(segs, nseg, ldx, out, ncols, rows); return;
++#endif
+ #ifdef NEURUN_CHAIN_NEON
+         case Panel::neon: panel_neon(segs, nseg, ldx, out, ncols, rows); return;
+ #endif
+@@ -380,6 +445,9 @@ Panel chain_panel() {
+ #endif
+ #ifdef NEURUN_CHAIN_AVX2
+         if (panel_matches(Panel::avx2)) return Panel::avx2;
++#endif
++#ifdef NEURUN_CHAIN_WASM
++        return Panel::wasm;   // not bit-exact with std::fma unless relaxed madd is fused; the scalar path is far slower
+ #endif
+         return Panel::scalar;
+     }();
+@@ -388,6 +456,9 @@ Panel chain_panel() {
+ 
+ bool chain_thin_ok() {
+     static const bool ok = [] {
++#ifdef NEURUN_CHAIN_WASM
++        return true;
++#endif
+         if (panel_matches(Panel::thin)) return true;
+         (void) 0;
+         return false;
 diff --git a/runtime/src/runtime/text/include/normaliser/IcuRegex.h b/runtime/src/runtime/text/include/normaliser/IcuRegex.h
 index 6d59a3f..01e6833 100644
 --- a/runtime/src/runtime/text/include/normaliser/IcuRegex.h
