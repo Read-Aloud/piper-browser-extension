@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>NeuTTS Mini 1 WASM bench</title>
+<style>body{font:14px system-ui;margin:2em;max-width:900px}pre{background:#f4f4f4;padding:1em;white-space:pre-wrap}</style></head>
+<body>
+<h1>NeuTTS Mini 1 in-browser bench</h1>
+<p>crossOriginIsolated: <b id="coi"></b>, hardwareConcurrency: <b id="hc"></b></p>
+<p>Voice <select id="voice"></select> Threads <input id="threads" value="1,2,4" size="8"> <button id="run">Run</button></p>
+<textarea id="text" rows="6" cols="100"></textarea>
+<pre id="log"></pre>
+<div id="audio"></div>
+<script src="neutts-bench.js"></script>
+<script>
+const log = s => { document.getElementById('log').textContent += s + '\n'; console.log(s) };
+document.getElementById('coi').textContent = self.crossOriginIsolated;
+document.getElementById('hc').textContent = navigator.hardwareConcurrency;
+let files = null, voices;
+async function get(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return new Uint8Array(await r.arrayBuffer()); }
+(async () => {
+  voices = await (await fetch('../voices/voices.json')).json();
+  const sel = document.getElementById('voice');
+  for (const [k, v] of Object.entries(voices)) if (!v.replaced_by) sel.add(new Option(k + ' (' + v.language + ')', k));
+  document.getElementById('text').value = await (await fetch('../text-en.txt')).text();
+})();
+async function loadFiles() {
+  if (files) return files;
+  log('downloading models...');
+  const t = performance.now();
+  files = { bb: await get('../models/neutts-backbone-q8_0.gguf'), dec: await get('../models/neutts-decoder-q8_0.gguf') };
+  files.data = {};
+  for (const l of ['base', 'english', 'french', 'german', 'spanish', 'portuguese', 'korean']) files.data[l] = await get('../data/' + l + '/acronyms.txt');
+  log('downloaded in ' + Math.round(performance.now() - t) + ' ms');
+  return files;
+}
+async function runOnce(threads, voice, text) {
+  const f = await loadFiles();
+  let out = [];
+  const M = await createBench({ print: s => { out.push(s); log(s) }, printErr: s => log(s) });
+  M.FS.mkdir('/m');
+  M.FS.writeFile('/m/b.gguf', f.bb); M.FS.writeFile('/m/d.gguf', f.dec);
+  for (const [l, b] of Object.entries(f.data)) { M.FS.mkdir('/m/' + l); M.FS.writeFile('/m/' + l + '/acronyms.txt', b); }
+  M.FS.writeFile('/m/v.mtv', await get('../voices/' + voice + '.mtv'));
+  M.FS.writeFile('/m/text.txt', text);
+  const lang = voices[voice].language;
+  log(`--- threads=${threads} voice=${voice}`);
+  await new Promise(res => { M.onExit = res; M.callMain(['/m/b.gguf', '/m/d.gguf', '/m/v.mtv', voices[voice].transcript, String(threads), '/m/text.txt', lang, '/m/out.wav']); });
+  try {
+    const wav = M.FS.readFile('/m/out.wav');
+    const a = document.createElement('audio'); a.controls = true; a.src = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    document.getElementById('audio').append(document.createTextNode(`threads=${threads} ${voice}: `), a, document.createElement('br'));
+  } catch (e) { log('no wav: ' + e) }
+}
+document.getElementById('run').onclick = async () => {
+  const voice = document.getElementById('voice').value, text = document.getElementById('text').value;
+  for (const t of document.getElementById('threads').value.split(',').map(Number)) await runOnce(t, voice, text);
+  log('done');
+};
+</script></body></html>

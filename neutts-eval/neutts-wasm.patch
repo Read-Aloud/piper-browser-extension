@@ -1,0 +1,65 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index d9ae2ae..07f8a7c 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -292,3 +292,12 @@ if(NEUTTS_TESTS)
+             "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_SOURCE_DIR}/tests/telemetry_test_info.plist")
+     endif()
+ endif()
++
++# Read Aloud eval: speed bench
++if(NEUTTS_BENCH)
++    add_executable(neutts-bench ${NEUTTS_BENCH})
++    target_link_libraries(neutts-bench PRIVATE neutts)
++    if(NOT APPLE AND NOT MSVC)
++        target_link_options(neutts-bench PRIVATE -Wl,--gc-sections)
++    endif()
++endif()
+diff --git a/runtime/cmake/icu/data.c.in b/runtime/cmake/icu/data.c.in
+index 7ed8498..d85cbdc 100644
+--- a/runtime/cmake/icu/data.c.in
++++ b/runtime/cmake/icu/data.c.in
+@@ -1,3 +1,8 @@
++#if defined(__EMSCRIPTEN__)
++__attribute__((aligned(16))) const unsigned char icudt78_dat[] = {
++#embed "@NEUTTS_ICU_DATA@"
++};
++#else
+ /* ICU's data, as the symbol its common library looks for. */
+ #if defined(__APPLE__)
+ #define SECTION ".section __TEXT,__const\n"
+@@ -15,3 +20,4 @@ __asm__(SECTION ".p2align 4\n.globl " SYMBOL "\n" SYMBOL ":\n.incbin \"@NEUTTS_I
+         ".type " SYMBOL ", %object\n.size " SYMBOL ", . - " SYMBOL "\n"
+ #endif
+         ".text\n");
++#endif
+diff --git a/runtime/src/runtime/text/include/normaliser/IcuRegex.h b/runtime/src/runtime/text/include/normaliser/IcuRegex.h
+index 6d59a3f..01e6833 100644
+--- a/runtime/src/runtime/text/include/normaliser/IcuRegex.h
++++ b/runtime/src/runtime/text/include/normaliser/IcuRegex.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <vector>
+ #include <functional>
+ #include <string>
+ 
+diff --git a/runtime/third_party/ggml b/runtime/third_party/ggml
+--- a/runtime/third_party/ggml
++++ b/runtime/third_party/ggml
+@@ -1 +1 @@
+-Subproject commit d9fe7bff3d2bf4d077e25c654486d02c321734aa
++Subproject commit d9fe7bff3d2bf4d077e25c654486d02c321734aa-dirty
+diff --git a/src/ggml-cpu/CMakeLists.txt b/src/ggml-cpu/CMakeLists.txt
+index 8327c52..281da46 100644
+--- a/src/ggml-cpu/CMakeLists.txt
++++ b/src/ggml-cpu/CMakeLists.txt
+@@ -615,7 +615,7 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+         endif()
+ 
+         ggml_add_cpu_backend_features(${GGML_CPU_NAME} s390 ${ARCH_DEFINITIONS})
+-    elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "wasm")
++    elseif (EMSCRIPTEN OR CMAKE_SYSTEM_PROCESSOR MATCHES "wasm")
+         message(STATUS "Wasm detected")
+         list (APPEND GGML_CPU_SOURCES ggml-cpu/arch/wasm/quants.c)
+     else()
