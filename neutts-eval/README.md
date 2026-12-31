@@ -12,5 +12,5 @@ modified by Read Aloud for Emscripten (neutts-wasm.patch) and built with telemet
 
 Build: emsdk latest, `emcmake cmake -S runtime -B build-web -DCMAKE_SYSTEM_PROCESSOR=wasm32 -DNEUTTS_JAPANESE=OFF
 -DNEUTTS_CLI=OFF -DNEUTTS_TELEMETRY_DEFAULT=-1 -DNEUTTS_TELEMETRY_URL= -DGGML_NATIVE=OFF
--DCMAKE_C_FLAGS="-msimd128 -pthread" -DCMAKE_CXX_FLAGS="-msimd128 -pthread" -DNEUTTS_BENCH=$PWD/bench.cpp` plus the
+-DCMAKE_C_FLAGS="-msimd128 -pthread -fwasm-exceptions" -DCMAKE_CXX_FLAGS="-msimd128 -pthread -fwasm-exceptions" -DNEUTTS_BENCH=$PWD/bench.cpp` plus -fwasm-exceptions and the
 linker flags in the thread notes (web: MODULARIZE, PROXY_TO_PTHREAD, INVOKE_RUN=0; node: NODERAWFS).
