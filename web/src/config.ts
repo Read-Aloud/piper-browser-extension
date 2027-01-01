@@ -1,4 +1,4 @@
-const appVer = '3'
+const appVer = '4'
 const neuttsVer = '1'
 
 export default {

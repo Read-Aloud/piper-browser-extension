@@ -24,7 +24,12 @@ function App() {
   const [installProgress, setInstallProgress] = useImmer<{ file: string, loaded: number, total: number|null }[]>([])
   const [perf, setPerf] = React.useState({ count: 0, audioSeconds: 0, synthSeconds: 0 })
   const [voiceList, setVoiceList] = React.useState<MyVoice[]|null>(null)
-  const availableVoices = voiceList
+  const [addedVoiceIds, setAddedVoiceIds] = React.useState(loadAddedVoiceIds)
+  //voice donations are hit and miss, so they stay out of the voice list until the user adds them
+  const availableVoices = React.useMemo(
+    () => voiceList?.filter(voice => !isDonation(voice) || addedVoiceIds.includes(voice.id)) ?? null,
+    [voiceList, addedVoiceIds]
+  )
   const [selectedVoice, setSelectedVoice] = React.useState('')
   const [pauses, setPauses] = React.useState(loadPauses)
   const [test, testUpdater] = useImmer({
@@ -77,6 +82,15 @@ function App() {
         .then(installed => setLoadState(installed ? 'installed' : 'not-installed'))
         .catch(reportError)
     })
+  }, [])
+
+  //Keep added donations in sync with other open pages on this origin.
+  React.useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key == addedVoicesStorageKey || event.key == null) setAddedVoiceIds(loadAddedVoiceIds())
+    }
+    addEventListener('storage', onStorage)
+    return () => removeEventListener('storage', onStorage)
   }, [])
 
   React.useEffect(() => {
@@ -135,12 +149,8 @@ function App() {
           <select className="form-control mt-3" name="voice"
             value={selectedVoice} onChange={event => setSelectedVoice(event.target.value)}>
             <option value="">Select a voice</option>
-            {isInstalled && availableVoices && [false, true].map(donation =>
-              <optgroup key={String(donation)} label={donation ? "Voice Donations" : "Voices"}>
-              {availableVoices.filter(voice => isDonation(voice) == donation).map(voice =>
-                <option key={voice.id} value={`NeuTTS ${voice.id}`}>{voice.label} ({voice.lang})</option>
-              )}
-              </optgroup>
+            {isInstalled && availableVoices?.map(voice =>
+              <option key={voice.id} value={`NeuTTS ${voice.id}`}>{voice.label} ({voice.lang})</option>
             )}
 
           </select>
@@ -265,7 +275,10 @@ function App() {
 
       <div>
         <h2 className="text-muted">Voice List</h2>
-        {availableVoices && renderVoiceTable(availableVoices.filter(voice => !isDonation(voice)))}
+        {availableVoices && renderVoiceTable(availableVoices, voice => isDonation(voice) &&
+          <button type="button" className="btn btn-sm btn-outline-danger ms-2"
+            onClick={() => onRemoveDonatedVoice(voice.id)}>Remove</button>
+        )}
         <p className="text-muted small">
           A voice reads text best in its own language.
         </p>
@@ -276,8 +289,15 @@ function App() {
         <p className="text-muted small">
           Voices made from recordings donated under CC0 to Kyutai's
           {" "}<a target="_blank" href="https://unmute.sh/voice-donation">Unmute Voice Donation Project</a>.
+          Their quality varies, so listen to the sample first. Add a voice to put it in your voice list and make it
+          available to Read Aloud. Selections are saved in this browser.
         </p>
-        {availableVoices && renderVoiceTable(availableVoices.filter(isDonation))}
+        {voiceList && renderVoiceTable(voiceList.filter(isDonation), voice => addedVoiceIds.includes(voice.id)
+          ? <button type="button" className="btn btn-sm btn-outline-danger ms-2"
+              onClick={() => onRemoveDonatedVoice(voice.id)}>Remove</button>
+          : <button type="button" className="btn btn-sm btn-outline-primary ms-2"
+              onClick={() => onAddDonatedVoice(voice.id)}>Add voice</button>
+        )}
       </div>
 
 
@@ -369,7 +389,8 @@ function App() {
           return synthesizer.current.readyPromise
             .then(async () => {
               //install the voices, the SW caches them
-              await Promise.all(voiceList!.map(voice => fetch(`${config.repoPath}/${voice.file}`).then(res => {
+              //donations added later are downloaded, and cached by the SW, when first used
+              await Promise.all(availableVoices!.map(voice => fetch(`${config.repoPath}/${voice.file}`).then(res => {
                 if (!res.ok) throw new Error(`Failed to fetch ${res.url} (${res.status})`)
                 return res.arrayBuffer()
               })))
@@ -628,6 +649,27 @@ function App() {
     speech.current?.seek(index)
   }
 
+  function onAddDonatedVoice(id: string) {
+    try {
+      const next = loadAddedVoiceIds()
+      if (!next.includes(id)) next.push(id)
+      saveAddedVoiceIds(next)
+      setAddedVoiceIds(next)
+    } catch (err) {
+      reportError(new Error(`Could not save the added voice: ${err}`))
+    }
+  }
+
+  function onRemoveDonatedVoice(id: string) {
+    try {
+      const next = loadAddedVoiceIds().filter(x => x != id)
+      saveAddedVoiceIds(next)
+      setAddedVoiceIds(next)
+    } catch (err) {
+      reportError(new Error(`Could not remove the saved voice: ${err}`))
+    }
+  }
+
   function onTestSpeak(event: React.MouseEvent<HTMLButtonElement>) {
     const form = (event.target as HTMLButtonElement).form
     if (form?.text.value && form.voice.value) {
@@ -706,7 +748,21 @@ function isDonation(voice: MyVoice) {
   return voice.source == 'Unmute Voice Donation Project'
 }
 
-function renderVoiceTable(voices: readonly MyVoice[]) {
+const addedVoicesStorageKey = 'neuttsAddedVoices'
+
+function loadAddedVoiceIds(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(addedVoicesStorageKey) ?? '[]')
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id == 'string') : []
+  } catch { return [] }
+}
+
+function saveAddedVoiceIds(ids: readonly string[]) {
+  //Let the caller report storage errors instead of pretending the selection was saved.
+  localStorage.setItem(addedVoicesStorageKey, JSON.stringify(ids))
+}
+
+function renderVoiceTable(voices: readonly MyVoice[], action?: (voice: MyVoice) => React.ReactNode) {
   return (
     <div className="table-responsive">
       <table className="table table-bordered">
@@ -723,6 +779,7 @@ function renderVoiceTable(voices: readonly MyVoice[]) {
             <td>
               <span className="me-1">{voice.label}</span>
               {voice.sample && <span className="link" onClick={() => sampler.play(voice)}>sample</span>}
+              {action?.(voice)}
             </td>
             <td>{languageName(voice.lang)}</td>
             <td className="align-top">
