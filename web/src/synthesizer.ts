@@ -78,7 +78,7 @@ export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: Synthe
         synthSeconds: synthMs / 1000
       }
       console.debug("Synthesized", stats, text)
-      onSynthesized?.(stats)
+      if (pcmData.samples.length) onSynthesized?.(stats)
       return pcmData as PcmData
     },
     async dispose() {

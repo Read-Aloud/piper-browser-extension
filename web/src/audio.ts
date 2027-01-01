@@ -62,7 +62,7 @@ function makeAudioBuffer(
   appendSilenceSeconds: number
 ) {
   const samplesPerChannel = samples.length / numChannels
-  const buffer = audioCtx.createBuffer(numChannels, samplesPerChannel + (appendSilenceSeconds * sampleRate), sampleRate)
+  const buffer = audioCtx.createBuffer(numChannels, Math.max(1, Math.round(samplesPerChannel + appendSilenceSeconds * sampleRate)), sampleRate)
   let peak = 0
 
   for (let channel = 0; channel < numChannels; channel++) {

@@ -144,6 +144,11 @@ async function infer(args: Record<string, unknown>) {
   if (!voice) throw new Error(`Voice not added: ${voiceId}`)
   const m = engine
 
+  //nothing to read (e.g. the empty last sentence after a trailing 。 or a blank line): return no audio
+  if (!/[\p{L}\p{N}]/u.test(text)) {
+    return new TransferableResult({ samples: new Float32Array(0), sampleRate, numChannels: 1, synthMs: 0 }, [])
+  }
+
   //time only the synthesis itself, not the wait for the mutex
   const { samples, synthMs } = await mutex.runExclusive(async () => {
     const start = performance.now()
