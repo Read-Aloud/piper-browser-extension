@@ -135,8 +135,12 @@ function App() {
           <select className="form-control mt-3" name="voice"
             value={selectedVoice} onChange={event => setSelectedVoice(event.target.value)}>
             <option value="">Select a voice</option>
-            {isInstalled && availableVoices?.map(voice =>
-              <option key={voice.id} value={`NeuTTS ${voice.id}`}>{voice.label} ({voice.lang})</option>
+            {isInstalled && availableVoices && [false, true].map(donation =>
+              <optgroup key={String(donation)} label={donation ? "Voice Donations" : "Voices"}>
+              {availableVoices.filter(voice => isDonation(voice) == donation).map(voice =>
+                <option key={voice.id} value={`NeuTTS ${voice.id}`}>{voice.label} ({voice.lang})</option>
+              )}
+              </optgroup>
             )}
 
           </select>
@@ -261,33 +265,19 @@ function App() {
 
       <div>
         <h2 className="text-muted">Voice List</h2>
-        <table className="table table-bordered">
-          <thead className="table-light">
-            <tr>
-              <th>Voice</th>
-              <th>Language</th>
-              <th>Source</th>
-            </tr>
-          </thead>
-          <tbody>
-          {availableVoices?.map(voice =>
-            <tr key={voice.id}>
-              <td>
-                <span className="me-1">{voice.label}</span>
-                {voice.sample && <span className="link" onClick={() => sampler.play(voice)}>sample</span>}
-              </td>
-              <td>{languageName(voice.lang)}</td>
-              <td className="align-top">
-                <a target="_blank" href={voice.sourceUrl}>{voice.source}</a>
-                <span className="ms-1">({voice.license})</span>
-              </td>
-            </tr>
-          )}
-          </tbody>
-        </table>
+        {availableVoices && renderVoiceTable(availableVoices.filter(voice => !isDonation(voice)))}
         <p className="text-muted small">
           A voice reads text best in its own language.
         </p>
+      </div>
+
+      <div>
+        <h2 className="text-muted">Voice Donations</h2>
+        <p className="text-muted small">
+          Voices made from recordings donated under CC0 to Kyutai's
+          {" "}<a target="_blank" href="https://unmute.sh/voice-donation">Unmute Voice Donation Project</a>.
+        </p>
+        {availableVoices && renderVoiceTable(availableVoices.filter(isDonation))}
       </div>
 
 
@@ -710,6 +700,41 @@ function App() {
   }
 }
 
+
+function isDonation(voice: MyVoice) {
+  return voice.source == 'Unmute Voice Donation Project'
+}
+
+function renderVoiceTable(voices: readonly MyVoice[]) {
+  return (
+    <div className="table-responsive">
+      <table className="table table-bordered">
+        <thead className="table-light">
+          <tr>
+            <th>Voice</th>
+            <th>Language</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>
+        {voices.map(voice =>
+          <tr key={voice.id}>
+            <td>
+              <span className="me-1">{voice.label}</span>
+              {voice.sample && <span className="link" onClick={() => sampler.play(voice)}>sample</span>}
+            </td>
+            <td>{languageName(voice.lang)}</td>
+            <td className="align-top">
+              <a target="_blank" href={voice.sourceUrl}>{voice.source}</a>
+              <span className="ms-1">({voice.license})</span>
+            </td>
+          </tr>
+        )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 function languageName(lang: string) {
   try {
