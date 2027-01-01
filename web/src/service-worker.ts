@@ -3,17 +3,16 @@
 declare const self: ServiceWorkerGlobalScope;
 export {};
 
-import config, { pocketModels } from "./config";
+import config from "./config";
 
 //On app update, besides switching cache bucket, we need to force browser to get the latest versions
 //from the network by also changing the query string of every resource
 //Otherwise our new cache bucket might get populated with old files from the browser cache (or
 //any intermediary network caches)
 
-//3 caches, cache on fetch only, versioning:
+//2 caches, cache on fetch only, versioning:
 //app cache: append ver to URL
-//ort cache: ver already part of URL
-//pocket: no ver in URL, also holds the voices' reference clips
+//neutts: model, text data and voices, pinned by the repo commit in the URL
 
 self.addEventListener('activate', (event: ExtendableEvent) =>
   event.waitUntil(
@@ -38,15 +37,13 @@ self.addEventListener('fetch', (event: FetchEvent) => {
     event.respondWith(networkFirst(event.request, config.appCacheKey));
   } else if (url.startsWith(self.location.origin)) {
     event.respondWith(handleFetch(event, config.appCacheKey));
-  } else if (url.startsWith(config.ortWasmPaths)) {
-    event.respondWith(handleFetch(event, config.ortCacheKey));
-  } else if (pocketModels.some(model => url.startsWith(model.repoPath + '/')) || url.startsWith(config.voicesRepoPath)) {
-    event.respondWith(handleFetch(event, config.pocketCacheKey));
+  } else if (url.startsWith(config.repoPath + '/')) {
+    event.respondWith(handleFetch(event, config.neuttsCacheKey));
   }
 });
 
 async function removeOldCaches() {
-  const allowed = [config.appCacheKey, config.ortCacheKey, config.pocketCacheKey];
+  const allowed = [config.appCacheKey, config.neuttsCacheKey];
   const keys = await caches.keys();
   await Promise.all(
     keys.map(key => {

@@ -1,11 +1,11 @@
 {
-  "name": "pockettts-browser-extension",
+  "name": "neutts-browser",
   "version": "1.0.0",
-  "description": "Provides Pocket TTS text-to-speech voices as a browser extension",
+  "description": "Provides NeuTTS Mini 1 text-to-speech voices in the browser",
   "scripts": {
     "dev": "webpack --mode=development --watch",
     "build": "webpack --mode=production",
-    "deploy-prod": "aws s3 sync --delete --metadata-directive REPLACE --cache-control max-age=86400,public build/release s3://lsdsoftware-websites/pocket.ttstool.com"
+    "deploy-prod": "aws s3 sync --delete --metadata-directive REPLACE --cache-control max-age=86400,public build/release s3://lsdsoftware-websites/neutts.ttstool.com"
   },
   "repository": {
     "type": "git",
@@ -16,9 +16,8 @@
   "bugs": {
     "url": "https://github.com/ken107/piper-browser-extension/issues"
   },
-  "homepage": "https://github.com/ken107/piper-browser-extension/tree/pockettts#readme",
+  "homepage": "https://github.com/Read-Aloud/piper-browser-extension/tree/neutts#readme",
   "devDependencies": {
-    "@types/chrome": "^0.1.32",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "copy-webpack-plugin": "^13.0.1",
@@ -30,7 +29,6 @@
   },
   "dependencies": {
     "@lsdsoftware/message-dispatcher": "^1.0.6",
-    "onnxruntime-web": "1.23.2",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "rxjs": "^7.8.2",

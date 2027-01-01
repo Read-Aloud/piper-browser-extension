@@ -1,19 +1,17 @@
-
 export interface MyVoice {
   readonly id: string
   readonly label: string
-  //URL of the reference clip the voice is cloned from
-  readonly clip: string
-  //URL of a synthesized sample, falls back to the clip
+  //ISO 639-1 language of the voice's recording, also the language its text is read in
+  readonly lang: string
+  //path of the .mtv file, relative to the repo
+  readonly file: string
+  //transcript of the recording the voice was made from, needed to open it
+  readonly transcript: string
+  //path of a synthesized sample, relative to the repo
   readonly sample?: string
   readonly license: string
   readonly source: string
   readonly sourceUrl: string
-}
-
-export interface InstallState {
-  repoType: 'cache'|'extension'
-  repoPath: string
 }
 
 export type LoadState = "not-installed"|"installing"|"installed"|"loading"|"loaded"|"in-use"

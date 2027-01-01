@@ -1,22 +1,25 @@
 import { makeDispatcher } from "@lsdsoftware/message-dispatcher"
+import config from "./config"
 import { getVoice } from "./services"
 import { PcmData } from "./types"
-import { lazy } from "./utils"
 
 
-//created on first use, so it starts after the page is controlled by the service worker and its fetches get cached
-const getWorker = lazy(() => {
+//one worker per synthesizer: the engine's threads go away with it on dispose
+function makeWorker() {
   const worker = new Worker(new URL("inference-worker.ts", import.meta.url))
-  const dispatcher = makeDispatcher("pocket-service", {})
+  const dispatcher = makeDispatcher("neutts-service", {})
   worker.addEventListener("message", event => dispatcher.dispatch(event.data, null, worker.postMessage))
   return {
-    request<T>(method: string, args: Record<string, unknown> = {}) {
+    request<T>(method: string, args: Record<string, unknown> = {}, transfer: Transferable[] = []) {
       const id = String(Math.random())
-      worker.postMessage({to: "pocket-worker", type: "request", id, method, args})
+      worker.postMessage({to: "neutts-worker", type: "request", id, method, args}, {transfer})
       return dispatcher.waitForResponse<T>(id)
+    },
+    terminate() {
+      worker.terminate()
     }
   }
-})
+}
 
 
 export interface EngineInfo {
@@ -33,17 +36,30 @@ export interface SynthesisStats {
 }
 
 export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: SynthesisStats) => void) {
-  const readyPromise = getWorker().request<EngineInfo>("initialize", { repoPath })
+  //created on first use, so it starts after the page is controlled by the service worker and its fetches get cached
+  const worker = makeWorker()
+  const readyPromise = worker.request<EngineInfo>("initialize", { repoPath })
 
-  //voices are cloned from their reference clips, added to the engine on first use
+  let chinesePromise: Promise<void>|undefined
+  function ensureChinese() {
+    if (!chinesePromise) {
+      chinesePromise = fetchBytes(`${repoPath}/data/${config.chineseDataFile}`)
+        .then(data => worker.request<void>("addChineseData", {data}, [data.buffer]))
+      chinesePromise.catch(() => chinesePromise = undefined)
+    }
+    return chinesePromise
+  }
+
+  //voices are opened in the engine on first use
   const addedVoices = new Map<string, Promise<void>>()
   function ensureVoice(voiceId: string) {
     let promise = addedVoices.get(voiceId)
     if (!promise) {
       const voice = getVoice(voiceId)
       promise = readyPromise
-        .then(({sampleRate}) => loadClip(voice.clip, sampleRate))
-        .then(clip => getWorker().request<void>("addVoice", {voiceId, clip}))
+        .then(() => voice.lang == 'zh' ? ensureChinese() : undefined)
+        .then(() => fetchBytes(`${repoPath}/${voice.file}`))
+        .then(file => worker.request<void>("addVoice", {voiceId, file, transcript: voice.transcript, lang: voice.lang}, [file.buffer]))
       promise.catch(() => addedVoices.delete(voiceId))
       addedVoices.set(voiceId, promise)
     }
@@ -53,9 +69,9 @@ export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: Synthe
   return {
     readyPromise,
     prepareVoice: ensureVoice,
-    async synthesize(text: string, voiceId: string, numSteps: number) {
+    async synthesize(text: string, voiceId: string) {
       await ensureVoice(voiceId)
-      const {synthMs, ...pcmData} = await getWorker().request<PcmData & {synthMs: number}>("infer", {text, voiceId, numSteps})
+      const {synthMs, ...pcmData} = await worker.request<PcmData & {synthMs: number}>("infer", {text, voiceId})
       const stats: SynthesisStats = {
         textLength: text.length,
         audioSeconds: pcmData.samples.length / pcmData.numChannels / pcmData.sampleRate,
@@ -66,22 +82,20 @@ export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: Synthe
       return pcmData as PcmData
     },
     async dispose() {
-      await readyPromise
-      await getWorker().request("dispose")
+      try {
+        await readyPromise
+        await worker.request("dispose")
+      }
+      finally {
+        worker.terminate()
+      }
     }
   }
 }
 
 
-//decode the clip, resampled to the engine's sample rate (workers have no AudioContext), downmixed to mono
-async function loadClip(url: string, sampleRate: number) {
+async function fetchBytes(url: string) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`Failed to fetch ${url} (${res.status})`)
-  const audioBuffer = await new OfflineAudioContext(1, 1, sampleRate).decodeAudioData(await res.arrayBuffer())
-  const clip = new Float32Array(audioBuffer.length)
-  for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
-    const channel = audioBuffer.getChannelData(c)
-    for (let i = 0; i < clip.length; i++) clip[i] += channel[i] / audioBuffer.numberOfChannels
-  }
-  return clip
+  return new Uint8Array(await res.arrayBuffer())
 }

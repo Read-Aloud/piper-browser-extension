@@ -1,0 +1,252 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index d9ae2ae..312372d 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -292,3 +292,19 @@ if(NEUTTS_TESTS)
+             "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_SOURCE_DIR}/tests/telemetry_test_info.plist")
+     endif()
+ endif()
++
++# Read Aloud eval: speed bench
++if(NEUTTS_BENCH)
++    add_executable(neutts-bench ${NEUTTS_BENCH})
++    target_link_libraries(neutts-bench PRIVATE neutts)
++    if(NOT APPLE AND NOT MSVC)
++        target_link_options(neutts-bench PRIVATE -Wl,--gc-sections)
++    endif()
++endif()
++
++# Read Aloud: the browser module (neutts.js / neutts.wasm)
++if(NEUTTS_WEB)
++    add_executable(neutts-web ${NEUTTS_WEB})
++    set_target_properties(neutts-web PROPERTIES OUTPUT_NAME neutts)
++    target_link_libraries(neutts-web PRIVATE neutts)
++endif()
+diff --git a/runtime/cmake/icu/data.c.in b/runtime/cmake/icu/data.c.in
+index 7ed8498..d85cbdc 100644
+--- a/runtime/cmake/icu/data.c.in
++++ b/runtime/cmake/icu/data.c.in
+@@ -1,3 +1,8 @@
++#if defined(__EMSCRIPTEN__)
++__attribute__((aligned(16))) const unsigned char icudt78_dat[] = {
++#embed "@NEUTTS_ICU_DATA@"
++};
++#else
+ /* ICU's data, as the symbol its common library looks for. */
+ #if defined(__APPLE__)
+ #define SECTION ".section __TEXT,__const\n"
+@@ -15,3 +20,4 @@ __asm__(SECTION ".p2align 4\n.globl " SYMBOL "\n" SYMBOL ":\n.incbin \"@NEUTTS_I
+         ".type " SYMBOL ", %object\n.size " SYMBOL ", . - " SYMBOL "\n"
+ #endif
+         ".text\n");
++#endif
+diff --git a/runtime/src/runtime/models/minitts/ops.cpp b/runtime/src/runtime/models/minitts/ops.cpp
+index 25884e2..b562511 100644
+--- a/runtime/src/runtime/models/minitts/ops.cpp
++++ b/runtime/src/runtime/models/minitts/ops.cpp
+@@ -147,6 +147,13 @@ void snake_op(ggml_tensor * dst, const ggml_tensor * x, const ggml_tensor * alph
+                 const __m256 s = v_sinf(_mm256_mul_ps(_mm256_loadu_ps(al + c), v));
+                 _mm256_storeu_ps(out + t * C + c, _mm256_add_ps(v, _mm256_mul_ps(_mm256_loadu_ps(iv + c), _mm256_mul_ps(s, s))));
+             }
++#elif defined(MTTS_OPS_WASM)
++        if (fast)
++            for (; c + 4 <= C; c += 4) {
++                const v128_t v = wasm_v128_load(in + t * C + c);
++                const v128_t s = v_sinf(wasm_f32x4_mul(wasm_v128_load(al + c), v));
++                wasm_v128_store(out + t * C + c, wasm_f32x4_add(v, wasm_f32x4_mul(wasm_v128_load(iv + c), wasm_f32x4_mul(s, s))));
++            }
+ #endif
+         for (; c < C; ++c) {
+             const float v = in[t * C + c];
+diff --git a/runtime/src/runtime/models/minitts/vmath.h b/runtime/src/runtime/models/minitts/vmath.h
+index 9fa3458..97a889a 100644
+--- a/runtime/src/runtime/models/minitts/vmath.h
++++ b/runtime/src/runtime/models/minitts/vmath.h
+@@ -20,6 +20,9 @@
+ #elif defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
+ #define MTTS_OPS_AVX2 1
+ #include <immintrin.h>
++#elif defined(__wasm_simd128__)
++#define MTTS_OPS_WASM 1
++#include <wasm_simd128.h>
+ #endif
+ 
+ namespace minitts::ops {
+@@ -125,4 +128,33 @@ inline __m256 v_sinf(__m256 x) {
+ 
+ #endif
+ 
++#if defined(MTTS_OPS_WASM)
++
++// Read Aloud: WebAssembly SIMD port of the NEON v_sinf (no fused multiply-add)
++inline v128_t v_sinf(v128_t x) {
++    const v128_t n = wasm_f32x4_nearest(wasm_f32x4_mul(x, wasm_f32x4_splat(0x1.45f306p-2f)));
++    const v128_t odd = wasm_i32x4_shl(wasm_i32x4_trunc_sat_f32x4(n), 31);
++    v128_t r = wasm_f32x4_sub(x, wasm_f32x4_mul(wasm_f32x4_splat(0x1.921fb6p+1f), n));
++    r = wasm_f32x4_sub(r, wasm_f32x4_mul(wasm_f32x4_splat(-0x1.777a5cp-24f), n));
++    r = wasm_f32x4_sub(r, wasm_f32x4_mul(wasm_f32x4_splat(-0x1.ee59dap-49f), n));
++    const v128_t r2 = wasm_f32x4_mul(r, r);
++    v128_t y = wasm_f32x4_add(wasm_f32x4_splat(-0x1.9f42eap-13f), wasm_f32x4_mul(wasm_f32x4_splat(0x1.5b2e76p-19f), r2));
++    y = wasm_f32x4_add(wasm_f32x4_splat(0x1.110df4p-7f), wasm_f32x4_mul(y, r2));
++    y = wasm_f32x4_add(wasm_f32x4_splat(-0x1.555548p-3f), wasm_f32x4_mul(y, r2));
++    y = wasm_f32x4_add(r, wasm_f32x4_mul(wasm_f32x4_mul(y, r2), r));
++    y = wasm_v128_xor(y, odd);
++    const v128_t big = wasm_f32x4_ge(wasm_f32x4_abs(x), wasm_f32x4_splat(0x1p20f));
++    if (wasm_v128_any_true(big)) {
++        float xs[4], ys[4];
++        wasm_v128_store(xs, x);
++        wasm_v128_store(ys, y);
++        for (int i = 0; i < 4; ++i)
++            if (std::fabs(xs[i]) >= 0x1p20f) ys[i] = std::sin(xs[i]);
++        y = wasm_v128_load(ys);
++    }
++    return y;
++}
++
++#endif
++
+ }   // namespace minitts::ops
+diff --git a/runtime/src/runtime/src/matmul_chain.cpp b/runtime/src/runtime/src/matmul_chain.cpp
+index 4b4a01e..1ebccd3 100644
+--- a/runtime/src/runtime/src/matmul_chain.cpp
++++ b/runtime/src/runtime/src/matmul_chain.cpp
+@@ -28,6 +28,18 @@ extern "C" int neurun_q8_0_x86_isa(void);
+ #define NEURUN_CHAIN_T_Z __attribute__((target("avx512f")))
+ #endif
+ #endif
++#if defined(__wasm_simd128__)
++#define NEURUN_CHAIN_WASM 1
++#include <wasm_simd128.h>
++#if defined(__wasm_relaxed_simd__)
++#define NEURUN_WMADD(a, b, c) wasm_f32x4_relaxed_madd(a, b, c)
++#else
++#define NEURUN_WMADD(a, b, c) wasm_f32x4_add(c, wasm_f32x4_mul(a, b))
++#endif
++#define NEURUN_SFMA(x, w, v) ((x) * (w) + (v))
++#else
++#define NEURUN_SFMA(x, w, v) std::fma(x, w, v)
++#endif
+ 
+ namespace neurun::chain {
+ 
+@@ -130,6 +142,35 @@ void panel_neon(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+ }
+ #endif
+ 
++#ifdef NEURUN_CHAIN_WASM
++// Read Aloud: WebAssembly SIMD version of panel_neon (std::fma is a library call in WASM)
++void panel_wasm(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t ncols, int64_t rows) {
++    for (int64_t t0 = 0; t0 < ncols; t0 += 8)
++        for (int64_t o0 = 0; o0 < rows; o0 += 8) {
++            v128_t a[8][2];
++            for (int c = 0; c < 8; ++c)
++                for (int v = 0; v < 2; ++v) a[c][v] = wasm_v128_load(out + (t0 + c) * 32 + o0 + 4 * v);
++            for (int s = 0; s < nseg; ++s) {
++                const float * xp = segs[s].XT + t0, * wp = segs[s].WT + o0;
++                for (int64_t k = 0; k < segs[s].K; ++k, xp += ldx, wp += 32) {
++                    const v128_t w0 = wasm_v128_load(wp), w1 = wasm_v128_load(wp + 4);
++#define NEURUN_CHAIN_W(c)                                   \
++    {                                                       \
++        const v128_t xv = wasm_v128_load32_splat(xp + c);  \
++        a[c][0] = NEURUN_WMADD(w0, xv, a[c][0]);            \
++        a[c][1] = NEURUN_WMADD(w1, xv, a[c][1]);            \
++    }
++                    NEURUN_CHAIN_W(0) NEURUN_CHAIN_W(1) NEURUN_CHAIN_W(2) NEURUN_CHAIN_W(3)
++                    NEURUN_CHAIN_W(4) NEURUN_CHAIN_W(5) NEURUN_CHAIN_W(6) NEURUN_CHAIN_W(7)
++#undef NEURUN_CHAIN_W
++                }
++            }
++            for (int c = 0; c < 8; ++c)
++                for (int v = 0; v < 2; ++v) wasm_v128_store(out + (t0 + c) * 32 + o0 + 4 * v, a[c][v]);
++        }
++}
++#endif
++
+ #ifdef NEURUN_CHAIN_AVX2
+ 
+ template <int C, int V>
+@@ -282,6 +323,27 @@ void panel_thin(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+             vst1q_f32(v, a);
+             for (int i = 0; i < 4; ++i) out[(t + i) * 32 + o] = v[i];
+         }
++#elif defined(NEURUN_CHAIN_WASM)
++        for (; t + 16 <= ncols; t += 16) {
++            float v[16];
++            for (int i = 0; i < 16; ++i) v[i] = out[(t + i) * 32 + o];
++            v128_t a0 = wasm_v128_load(v), a1 = wasm_v128_load(v + 4), a2 = wasm_v128_load(v + 8), a3 = wasm_v128_load(v + 12);
++            for (int s = 0; s < nseg; ++s) {
++                const float * xp = segs[s].XT + t, * wp = segs[s].WT + o;
++                for (int64_t k = 0; k < segs[s].K; ++k, xp += ldx, wp += 32) {
++                    const v128_t wv = wasm_f32x4_splat(*wp);
++                    a0 = NEURUN_WMADD(wasm_v128_load(xp), wv, a0);
++                    a1 = NEURUN_WMADD(wasm_v128_load(xp + 4), wv, a1);
++                    a2 = NEURUN_WMADD(wasm_v128_load(xp + 8), wv, a2);
++                    a3 = NEURUN_WMADD(wasm_v128_load(xp + 12), wv, a3);
++                }
++            }
++            wasm_v128_store(v, a0);
++            wasm_v128_store(v + 4, a1);
++            wasm_v128_store(v + 8, a2);
++            wasm_v128_store(v + 12, a3);
++            for (int i = 0; i < 16; ++i) out[(t + i) * 32 + o] = v[i];
++        }
+ #elif defined(NEURUN_CHAIN_AVX2)
+         for (; t + 64 <= ncols; t += 64) thin_avx2<8>(segs, nseg, ldx, out, t, o);
+         for (; t + 8 <= ncols; t += 8) thin_avx2<1>(segs, nseg, ldx, out, t, o);
+@@ -289,13 +351,13 @@ void panel_thin(const Seg * segs, int nseg, int64_t ldx, float * out, int64_t nc
+         for (; t < ncols; ++t) {
+             float v = out[t * 32 + o];
+             for (int s = 0; s < nseg; ++s)
+-                for (int64_t k = 0; k < segs[s].K; ++k) v = std::fma(segs[s].XT[k * ldx + t], segs[s].WT[k * 32 + o], v);
++                for (int64_t k = 0; k < segs[s].K; ++k) v = NEURUN_SFMA(segs[s].XT[k * ldx + t], segs[s].WT[k * 32 + o], v);
+             out[t * 32 + o] = v;
+         }
+     }
+ }
+ 
+-enum class Panel { scalar, neon, avx2, avx512, sme, thin };
++enum class Panel { scalar, neon, avx2, avx512, sme, thin, wasm };
+ 
+ void run_panel(Panel p, const Seg * segs, int nseg, int64_t ldx, float * out, int64_t ncols, int64_t rows, bool load) {
+ #if NEURUN_CHAIN_SME
+@@ -306,6 +368,9 @@ void run_panel(Panel p, const Seg * segs, int nseg, int64_t ldx, float * out, in
+ #endif
+     if (!load) std::memset(out, 0, (size_t) ncols * 32 * sizeof(float));
+     switch (p) {
++#ifdef NEURUN_CHAIN_WASM
++        case Panel::wasm: panel_wasm(segs, nseg, ldx, out, ncols, rows); return;
++#endif
+ #ifdef NEURUN_CHAIN_NEON
+         case Panel::neon: panel_neon(segs, nseg, ldx, out, ncols, rows); return;
+ #endif
+@@ -380,6 +445,9 @@ Panel chain_panel() {
+ #endif
+ #ifdef NEURUN_CHAIN_AVX2
+         if (panel_matches(Panel::avx2)) return Panel::avx2;
++#endif
++#ifdef NEURUN_CHAIN_WASM
++        return Panel::wasm;   // not bit-exact with std::fma unless relaxed madd is fused; the scalar path is far slower
+ #endif
+         return Panel::scalar;
+     }();
+@@ -388,6 +456,9 @@ Panel chain_panel() {
+ 
+ bool chain_thin_ok() {
+     static const bool ok = [] {
++#ifdef NEURUN_CHAIN_WASM
++        return true;
++#endif
+         if (panel_matches(Panel::thin)) return true;
+         (void) 0;
+         return false;
+diff --git a/runtime/src/runtime/text/include/normaliser/IcuRegex.h b/runtime/src/runtime/text/include/normaliser/IcuRegex.h
+index 6d59a3f..01e6833 100644
+--- a/runtime/src/runtime/text/include/normaliser/IcuRegex.h
++++ b/runtime/src/runtime/text/include/normaliser/IcuRegex.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <vector>
+ #include <functional>
+ #include <string>
+ 

@@ -1,5 +1,0 @@
-{
-  "scripts": {
-    "package": "zip -Z store -FS -MM -r build/package.zip _locales img bundle.json tokenizer.model *.onnx voices.bin *.html *.js manifest.json || true"
-  }
-}
