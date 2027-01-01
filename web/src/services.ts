@@ -38,7 +38,7 @@ export async function loadVoiceList(): Promise<MyVoice[]> {
 }
 
 export function sampleUrl(voice: MyVoice) {
-  return voice.sample ? `${config.repoPath}/${voice.sample}` : null
+  return voice.sample ? `${config.samplesRepoPath}/${voice.sample}` : null
 }
 
 

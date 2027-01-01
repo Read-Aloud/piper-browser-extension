@@ -1,4 +1,4 @@
-const appVer = '1'
+const appVer = '2'
 const neuttsVer = '1'
 
 export default {
@@ -8,7 +8,9 @@ export default {
   neuttsCacheKey: `neutts-${neuttsVer}`,
   //NeuTTS Mini 1 weights (Neuphonic, NeuTTS Open License 1.1), text data and voices,
   //pinned to a commit so cached files stay consistent
-  repoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/6190547cb1153191504ea3dadbe2169fb7d30d9e',
+  repoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/287fb3dedb86d73a9668d99baf4272de333a30a9',
+  //samples are re-rendered without touching the model, so they have their own pin (moving repoPath makes installed copies download again)
+  samplesRepoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/6190547cb1153191504ea3dadbe2169fb7d30d9e',
 
   installables: [
     'neutts-backbone-q8_0.gguf',
