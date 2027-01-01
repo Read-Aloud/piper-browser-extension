@@ -1,4 +1,4 @@
-const appVer = '2'
+const appVer = '3'
 const neuttsVer = '1'
 
 export default {
@@ -10,7 +10,7 @@ export default {
   //pinned to a commit so cached files stay consistent
   repoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/287fb3dedb86d73a9668d99baf4272de333a30a9',
   //samples are re-rendered without touching the model, so they have their own pin (moving repoPath makes installed copies download again)
-  samplesRepoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/6190547cb1153191504ea3dadbe2169fb7d30d9e',
+  samplesRepoPath: 'https://huggingface.co/ken107/neutts-mini-1/resolve/69092a8bada4d5fcf1298e69050462b5c96a3f95',
 
   installables: [
     'neutts-backbone-q8_0.gguf',

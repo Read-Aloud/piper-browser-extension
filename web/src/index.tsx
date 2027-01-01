@@ -292,6 +292,7 @@ function App() {
         <span><a target="_blank" href="https://readaloud.app/tos.html" className="muted-link">Terms of Service</a> &mdash; </span>
         <span><a target="_blank" href="https://readaloud.app/privacy.html" className="muted-link">Privacy Policy</a> &mdash; </span>
         <span>&copy; <a target="_blank" href="https://lsdsoftware.com" className="muted-link">LSD Software</a></span>
+        <span> &mdash; NeuTTS v{config.appVer}</span>
       </div>
 
       {showInfoBox &&
