@@ -29,16 +29,9 @@ export default {
   //the Chinese front-end's dictionary, fetched the first time a Chinese voice is used
   chineseDataFile: 'zh_g2p.bin',
 
-  //prefetch keeps this much playback (in seconds of listening time) synthesized ahead, and at least the next sentence
-  prefetch: {
-    minLeadSeconds: 6,
-    maxLeadSeconds: 30,
-    //the lead must cover this many times the expected time to synthesize the next sentence
-    safety: 2,
-    //seconds of audio per character before a voice has been measured
-    defaultSecondsPerChar: 0.065,
-    cjkSecondsPerChar: 0.2,
-  },
+  //seconds of audio to synthesize ahead of the playing sentence (at least the next sentence);
+  //100 phonemes, Piper's setting, are 4.5-6.3 s of audio in Piper's en/de/fr/es voices
+  prefetchSeconds: 5,
 
   //at most this many threads; more don't help on the machines tested
   maxThreads: 4,
