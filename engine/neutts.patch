@@ -40,6 +40,183 @@ index 7ed8498..d85cbdc 100644
  #endif
          ".text\n");
 +#endif
+diff --git a/runtime/src/runtime/ggml/src/ggml-cpu/llamafile/sgemm.cpp b/runtime/src/runtime/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+index e91aecc..b4556f3 100644
+--- a/runtime/src/runtime/ggml/src/ggml-cpu/llamafile/sgemm.cpp
++++ b/runtime/src/runtime/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+@@ -62,8 +62,14 @@
+ #define NEURUN_Q8_0_X86 0
+ #endif
+ 
++#if defined(__wasm_simd128__)
++#define NEURUN_Q8_0_WASM 1
++#else
++#define NEURUN_Q8_0_WASM 0
++#endif
++
+ #define NEURUN_SGEMM (NEURUN_Q8_0_SDOT || NEURUN_Q8_0_DYN || NEURUN_Q4_K || NEURUN_F16_F32 || NEURUN_SGEMM_QUANT_ONLY || \
+-                      NEURUN_Q8_0_X86)
++                      NEURUN_Q8_0_X86 || NEURUN_Q8_0_WASM)
+ 
+ #if NEURUN_SGEMM
+ #define llamafile_sgemm llamafile_sgemm_upstream
+@@ -89,6 +95,7 @@
+ #include "../neurun/q8_0_sme.cpp"
+ #include "../neurun/q8_0_x86.cpp"
+ #include "../neurun/f16_x86.cpp"
++#include "../neurun/q8_0_wasm.cpp"
+ #include "../neurun/q4_k.cpp"
+ #include "../neurun/q4_k_sme.cpp"
+ #include "../neurun/f32.cpp"
+@@ -122,6 +129,11 @@ extern "C" bool llamafile_sgemm(const struct ggml_compute_params * params, int64
+         return true;
+     }
+ #endif
++#if NEURUN_Q8_0_WASM
++    if (neurun_q8_0_wasm_try(params, m, n, k, A, lda, B, ldb, C, ldc, Atype, Btype, Ctype)) {
++        return true;
++    }
++#endif
+ #if NEURUN_Q8_0_SDOT
+     if (neurun_q8_0_sdot_try(params, m, n, k, A, lda, B, ldb, C, ldc, Atype, Btype, Ctype)) {
+         return true;
+diff --git a/runtime/src/runtime/ggml/src/ggml-cpu/neurun/q8_0_wasm.cpp b/runtime/src/runtime/ggml/src/ggml-cpu/neurun/q8_0_wasm.cpp
+new file mode 100644
+index 0000000..670e900
+--- /dev/null
++++ b/runtime/src/runtime/ggml/src/ggml-cpu/neurun/q8_0_wasm.cpp
+@@ -0,0 +1,62 @@
++#if NEURUN_Q8_0_WASM
++
++#include <algorithm>
++
++#include "wasm.h"
++
++static_assert(sizeof(block_q8_0) == 34 && QK8_0 == 32, "wasm.h's block is ggml's");
++
++extern "C" const struct ggml_tensor * neurun_current_node(void);
++
++namespace {
++
++// The threads take groups of rows as they get free. ggml_compute_forward_mul_mat has set the chunk counter before the
++// first matrix, after it converted src[1]; the next ones set it here.
++bool neurun_q8_0_wasm_try(const struct ggml_compute_params * params, int64_t m, int64_t n, int64_t k, const void * A,
++                          int64_t lda, const void * B, int64_t ldb, void * C, int64_t ldc, int Atype, int Btype,
++                          int Ctype) {
++    if (Atype != GGML_TYPE_Q8_0 || Btype != GGML_TYPE_Q8_0 || Ctype != GGML_TYPE_F32 || m < 4 || n < 1 || k < 1) {
++        return false;
++    }
++    const ggml_tensor * node = neurun_current_node();
++    if (node == nullptr || node->op != GGML_OP_MUL_MAT || node->src[1]->type == GGML_TYPE_Q8_0) {
++        return false;
++    }
++    const int   ith = params->ith, nth = params->nth;
++    const bool  one = node->ne[2] * node->ne[3] == 1;
++    const auto * a  = static_cast<const block_q8_0 *>(A);
++    const auto * b  = static_cast<const block_q8_0 *>(B);
++    float *      c  = static_cast<float *>(C);
++    if (nth > 1 && !one) {
++        if (ith == 0) {
++            ggml_threadpool_chunk_set(params->threadpool, nth);
++        }
++        ggml_barrier(params->threadpool);
++    }
++    const int64_t step = nth == 1 ? m : std::max<int64_t>(4, m / (4 * nth) / 4 * 4);
++    const int64_t jobs = (m + step - 1) / step;
++    for (int64_t job = nth == 1 ? 0 : ith; job < jobs;
++         job         = nth == 1 ? job + 1 : ggml_threadpool_chunk_add(params->threadpool, 1)) {
++        const int64_t end = std::min(m, (job + 1) * step);
++        int64_t       i   = job * step;
++        for (; i + 4 <= end; i += 4) {
++            for (int64_t j = 0; j < n; ++j) {
++                neurun_wasm_dot_q8_0_x4(k, c + j * ldc + i, reinterpret_cast<const char *>(a + i * lda),
++                                        lda * sizeof(block_q8_0), reinterpret_cast<const char *>(b + j * ldb));
++            }
++        }
++        for (; i < end; ++i) {
++            for (int64_t j = 0; j < n; ++j) {
++                ggml_vec_dot_q8_0_q8_0(static_cast<int>(k * QK8_0), c + j * ldc + i, 0, a + i * lda, 0, b + j * ldb, 0, 1);
++            }
++        }
++    }
++    if (nth > 1 && !one) {
++        ggml_barrier(params->threadpool);
++    }
++    return true;
++}
++
++}
++
++#endif
+diff --git a/runtime/src/runtime/ggml/src/ggml-cpu/neurun/wasm.h b/runtime/src/runtime/ggml/src/ggml-cpu/neurun/wasm.h
+new file mode 100644
+index 0000000..9c06736
+--- /dev/null
++++ b/runtime/src/runtime/ggml/src/ggml-cpu/neurun/wasm.h
+@@ -0,0 +1,63 @@
++// wasm.h - ggml's products for WebAssembly SIMD: f16 weights, and four Q8_0 rows at once.
++// Test: tests/wasm_kernels_test.cpp
++#pragma once
++
++#include <math.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <wasm_simd128.h>
++
++// Four f16 to f32. Multiplying by 2^112 fixes the exponent and also works for subnormal numbers.
++static inline v128_t neurun_wasm_f16x4(const void * p) {
++    const v128_t h = wasm_u32x4_load16x4(p);
++    const v128_t m = wasm_i32x4_shl(wasm_v128_and(h, wasm_i32x4_const_splat(0x7fff)), 13);
++    const v128_t sign = wasm_i32x4_shl(wasm_v128_and(h, wasm_i32x4_const_splat(0x8000)), 16);
++    const v128_t special = wasm_v128_and(wasm_i32x4_gt(m, wasm_i32x4_const_splat(0x0f7fffff)), wasm_i32x4_const_splat(0x7f800000));
++    return wasm_v128_or(wasm_v128_or(wasm_f32x4_mul(m, wasm_f32x4_const_splat(0x1p112f)), special), sign);
++}
++
++// Four Q8_0 rows by the same column. One block: an f16 scale, then 32 8-bit integers.
++// The sum of two products fits in 16 bits because y is between -127 and 127.
++static inline void neurun_wasm_dot_q8_0_x4(int64_t n_blocks, float * out, const char * rows, size_t stride,
++                                           const char * y) {
++    const char * x0 = rows, * x1 = x0 + stride, * x2 = x1 + stride, * x3 = x2 + stride;
++    v128_t a0 = wasm_f32x4_const_splat(0), a1 = a0, a2 = a0, a3 = a0;
++    for (int64_t i = 0; i < n_blocks; ++i, x0 += 34, x1 += 34, x2 += 34, x3 += 34, y += 34) {
++        const v128_t yl = wasm_v128_load(y + 2), yh = wasm_v128_load(y + 18);
++        uint16_t d[4], e[4];
++        memcpy(d, x0, 2), memcpy(d + 1, x1, 2), memcpy(d + 2, x2, 2), memcpy(d + 3, x3, 2);
++        wasm_v128_store64_lane(e, wasm_v128_load16_splat(y), 0);
++        const v128_t s = wasm_f32x4_mul(neurun_wasm_f16x4(d), neurun_wasm_f16x4(e));
++#define NEURUN_ROW(r)                                                                                                       \
++    {                                                                                                                       \
++        const v128_t l = wasm_v128_load(x##r + 2), h = wasm_v128_load(x##r + 18);                                           \
++        const v128_t pl = wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(l, yl), wasm_i16x8_extmul_high_i8x16(l, yl));          \
++        const v128_t ph = wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(h, yh), wasm_i16x8_extmul_high_i8x16(h, yh));          \
++        const v128_t sum = wasm_i32x4_add(wasm_i32x4_extadd_pairwise_i16x8(pl), wasm_i32x4_extadd_pairwise_i16x8(ph));      \
++        a##r = wasm_f32x4_add(a##r, wasm_f32x4_mul(wasm_f32x4_convert_i32x4(sum), wasm_i32x4_shuffle(s, s, r, r, r, r)));   \
++    }
++        NEURUN_ROW(0)
++        NEURUN_ROW(1)
++        NEURUN_ROW(2)
++        NEURUN_ROW(3)
++#undef NEURUN_ROW
++    }
++    const v128_t t0 = wasm_f32x4_add(wasm_i32x4_shuffle(a0, a1, 0, 4, 1, 5), wasm_i32x4_shuffle(a0, a1, 2, 6, 3, 7));
++    const v128_t t1 = wasm_f32x4_add(wasm_i32x4_shuffle(a2, a3, 0, 4, 1, 5), wasm_i32x4_shuffle(a2, a3, 2, 6, 3, 7));
++    wasm_v128_store(out, wasm_f32x4_add(wasm_i32x4_shuffle(t0, t1, 0, 1, 4, 5), wasm_i32x4_shuffle(t0, t1, 2, 3, 6, 7)));
++}
++
++// Dot product of f16 and f32 over the first n values, n a multiple of 16.
++static inline float neurun_wasm_dot_f16_f32(int n, const uint16_t * x, const float * y) {
++    v128_t a0 = wasm_f32x4_const_splat(0), a1 = a0, a2 = a0, a3 = a0;
++    for (int i = 0; i < n; i += 16) {
++        a0 = wasm_f32x4_add(a0, wasm_f32x4_mul(neurun_wasm_f16x4(x + i), wasm_v128_load(y + i)));
++        a1 = wasm_f32x4_add(a1, wasm_f32x4_mul(neurun_wasm_f16x4(x + i + 4), wasm_v128_load(y + i + 4)));
++        a2 = wasm_f32x4_add(a2, wasm_f32x4_mul(neurun_wasm_f16x4(x + i + 8), wasm_v128_load(y + i + 8)));
++        a3 = wasm_f32x4_add(a3, wasm_f32x4_mul(neurun_wasm_f16x4(x + i + 12), wasm_v128_load(y + i + 12)));
++    }
++    float v[4];
++    wasm_v128_store(v, wasm_f32x4_add(wasm_f32x4_add(a0, a1), wasm_f32x4_add(a2, a3)));
++    return v[0] + v[1] + v[2] + v[3];
++}
 diff --git a/runtime/src/runtime/models/minitts/ops.cpp b/runtime/src/runtime/models/minitts/ops.cpp
 index 25884e2..b562511 100644
 --- a/runtime/src/runtime/models/minitts/ops.cpp
@@ -106,6 +283,19 @@ index 9fa3458..97a889a 100644
 +#endif
 +
  }   // namespace minitts::ops
+diff --git a/runtime/src/runtime/src/gguf_file.cpp b/runtime/src/runtime/src/gguf_file.cpp
+index 133e433..80b383d 100644
+--- a/runtime/src/runtime/src/gguf_file.cpp
++++ b/runtime/src/runtime/src/gguf_file.cpp
+@@ -8,7 +8,7 @@
+ #include <cstdlib>
+ #include <vector>
+ 
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)   // Emscripten's mmap copies the file: a second set of weights in memory
+ #define NEURUN_MMAP 1
+ #include <fcntl.h>
+ #include <sys/mman.h>
 diff --git a/runtime/src/runtime/src/matmul_chain.cpp b/runtime/src/runtime/src/matmul_chain.cpp
 index 4b4a01e..1ebccd3 100644
 --- a/runtime/src/runtime/src/matmul_chain.cpp
