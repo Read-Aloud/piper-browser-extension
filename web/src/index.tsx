@@ -482,6 +482,7 @@ function App() {
     speak({
       text: utterance,
       voiceName,
+      playbackRate: rate,
       playAudio(pcmData, appendSilenceSeconds) {
         if (externalPlayback) {
           const wav = makeWav([{pcmData, appendSilenceSeconds}])
@@ -540,9 +541,10 @@ function App() {
     })
   }
 
-  function speak({text, voiceName, playAudio, callback}: {
+  function speak({text, voiceName, playbackRate, playAudio, callback}: {
     text: string,
     voiceName: string,
+    playbackRate?: number,
     playAudio: PlayAudio,
     callback(method: string, args?: Record<string, unknown>): void
   }) {
@@ -569,7 +571,7 @@ function App() {
 
     //create speech
     speech.current?.cancel()
-    const thisSpeech = speech.current = makeSpeech(synthesizer.current, {voiceId, text, ...pauses, playAudio}, {
+    const thisSpeech = speech.current = makeSpeech(synthesizer.current, {voiceId, text, ...pauses, playbackRate, playAudio}, {
       onSentence(startIndex, endIndex) {
         notifyCaller("onSentence", {startIndex, endIndex})
       }

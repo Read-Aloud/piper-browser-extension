@@ -1,4 +1,4 @@
-const appVer = '4'
+const appVer = '5'
 const neuttsVer = '1'
 
 export default {
@@ -29,7 +29,9 @@ export default {
   //the Chinese front-end's dictionary, fetched the first time a Chinese voice is used
   chineseDataFile: 'zh_g2p.bin',
 
-  numPhonemesToPrefetch: 100,
+  //seconds of listening time (audio seconds / playback rate) to synthesize ahead of the playing sentence (at least the next sentence);
+  //100 phonemes, Piper's setting, are 4.5-6.3 s of audio in Piper's en/de/fr/es voices
+  prefetchSeconds: 6,
 
   //at most this many threads; more don't help on the machines tested
   maxThreads: 4,
