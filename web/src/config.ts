@@ -1,4 +1,4 @@
-const appVer = '4'
+const appVer = '5'
 const neuttsVer = '1'
 
 export default {
@@ -29,7 +29,16 @@ export default {
   //the Chinese front-end's dictionary, fetched the first time a Chinese voice is used
   chineseDataFile: 'zh_g2p.bin',
 
-  numPhonemesToPrefetch: 100,
+  //prefetch keeps this much playback (in seconds of listening time) synthesized ahead, and at least the next sentence
+  prefetch: {
+    minLeadSeconds: 6,
+    maxLeadSeconds: 30,
+    //the lead must cover this many times the expected time to synthesize the next sentence
+    safety: 2,
+    //seconds of audio per character before a voice has been measured
+    defaultSecondsPerChar: 0.065,
+    cjkSecondsPerChar: 0.2,
+  },
 
   //at most this many threads; more don't help on the machines tested
   maxThreads: 4,

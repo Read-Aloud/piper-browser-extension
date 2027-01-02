@@ -35,7 +35,35 @@ export interface SynthesisStats {
   synthSeconds: number
 }
 
+//running estimates used by prefetch: this device's real-time factor, and each voice's seconds of audio per character
+function makeEstimator() {
+  const alpha = 0.3
+  let rtf = 1     //cautious until measured
+  let measured = 0
+  const secondsPerChar = new Map<string, number>()
+  return {
+    rtf: () => rtf,
+    secondsPerChar(voiceId: string) {
+      const known = secondsPerChar.get(voiceId)
+      if (known != null) return known
+      const lang = getVoice(voiceId).lang
+      return lang == 'zh' || lang == 'ko' ? config.prefetch.cjkSecondsPerChar : config.prefetch.defaultSecondsPerChar
+    },
+    update(voiceId: string, {textLength, audioSeconds, synthSeconds}: SynthesisStats) {
+      if (!(audioSeconds > 0) || !(textLength > 0)) return
+      //the first synthesis includes the engine's warm-up
+      if (measured++ > 0) rtf = measured == 2 ? synthSeconds / audioSeconds : rtf + alpha * (synthSeconds / audioSeconds - rtf)
+      const spc = audioSeconds / textLength
+      const prev = secondsPerChar.get(voiceId)
+      secondsPerChar.set(voiceId, prev == null ? spc : prev + alpha * (spc - prev))
+    }
+  }
+}
+
+export type Estimator = ReturnType<typeof makeEstimator>
+
 export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: SynthesisStats) => void) {
+  const estimator = makeEstimator()
   //created on first use, so it starts after the page is controlled by the service worker and its fetches get cached
   const worker = makeWorker()
   const readyPromise = worker.request<EngineInfo>("initialize", { repoPath })
@@ -68,6 +96,7 @@ export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: Synthe
 
   return {
     readyPromise,
+    estimator,
     prepareVoice: ensureVoice,
     async synthesize(text: string, voiceId: string) {
       await ensureVoice(voiceId)
@@ -78,7 +107,10 @@ export function makeSynthesizer(repoPath: string, onSynthesized?: (stats: Synthe
         synthSeconds: synthMs / 1000
       }
       console.debug("Synthesized", stats, text)
-      if (pcmData.samples.length) onSynthesized?.(stats)
+      if (pcmData.samples.length) {
+        estimator.update(voiceId, stats)
+        onSynthesized?.(stats)
+      }
       return pcmData as PcmData
     },
     async dispose() {

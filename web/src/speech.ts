@@ -1,6 +1,6 @@
 import * as rxjs from "rxjs"
 import config from "./config"
-import { makeSynthesizer } from "./synthesizer"
+import { Estimator, makeSynthesizer } from "./synthesizer"
 import { PcmData, PlayAudio } from "./types"
 import { lazy, wait } from "./utils"
 
@@ -9,6 +9,8 @@ interface SpeakOptions {
   readonly voiceId: string
   readonly sentenceSilenceSeconds: number
   readonly paragraphSilenceSeconds: number
+  //speed the audio is played at, so prefetch can count listening time
+  readonly playbackRate?: number
   playAudio: PlayAudio
 }
 
@@ -41,7 +43,7 @@ export function makeSpeech(
   }
 ) {
   const sentences = makeSentences(synth, opts)
-  const playlist = makePlaylist(sentences, opts, callbacks)
+  const playlist = makePlaylist(sentences, opts, synth.estimator, callbacks)
   const control = new rxjs.Subject<"pause"|"resume"|"next"|"forward"|"rewind"|number>()
   return {
     sentenceStartIndicies: sentences.map(sentence => sentence.startIndex),
@@ -101,6 +103,7 @@ export function makeSpeech(
 function makePlaylist(
   sentences: Sentence[],
   opts: SpeakOptions,
+  estimator: Estimator,
   callbacks: {
     onSentence(startIndex: number, endIndex: number): void
   }
@@ -114,7 +117,7 @@ function makePlaylist(
           //advance to next sentence
           sentenceIndex++
           callbacks.onSentence(sentences[sentenceIndex].startIndex, sentences[sentenceIndex].endIndex)
-          await playSentence(opts, sentences, sentenceIndex, playbackState)
+          await playSentence(opts, estimator, sentences, sentenceIndex, playbackState)
         }
         else {
           //end of playlist
@@ -131,7 +134,7 @@ function makePlaylist(
           callbacks.onSentence(sentences[sentenceIndex].startIndex, sentences[sentenceIndex].endIndex)
           await new Promise<void>(f => setTimeout(f, 750))
           await wait(playbackState, "resumed")
-          await playSentence(opts, sentences, sentenceIndex, playbackState)
+          await playSentence(opts, estimator, sentences, sentenceIndex, playbackState)
         }, isPaused)
       }
     },
@@ -144,7 +147,7 @@ function makePlaylist(
           callbacks.onSentence(sentences[sentenceIndex].startIndex, sentences[sentenceIndex].endIndex)
           await new Promise<void>(f => setTimeout(f, 750))
           await wait(playbackState, "resumed")
-          await playSentence(opts, sentences, sentenceIndex, playbackState)
+          await playSentence(opts, estimator, sentences, sentenceIndex, playbackState)
         }, isPaused)
       }
     },
@@ -154,7 +157,7 @@ function makePlaylist(
         return makePlaying(async playbackState => {
           sentenceIndex = index
           callbacks.onSentence(sentences[sentenceIndex].startIndex, sentences[sentenceIndex].endIndex)
-          await playSentence(opts, sentences, sentenceIndex, playbackState)
+          await playSentence(opts, estimator, sentences, sentenceIndex, playbackState)
         }, isPaused)
       }
     }
@@ -225,11 +228,12 @@ function makePlaying(
 
 async function playSentence(
   opts: SpeakOptions,
+  estimator: Estimator,
   sentences: Sentence[],
   sentenceIndex: number,
   playbackState: PlaybackState,
 ) {
-  prefetch(sentences, sentenceIndex, playbackState)
+  prefetch(opts, estimator, sentences, sentenceIndex, playbackState)
     .catch(err => err.name != "CancellationException" && console.error(err))
 
   const pcmData = await sentences[sentenceIndex].getPcmData()
@@ -249,25 +253,33 @@ async function playSentence(
 }
 
 
+//Refills at each sentence boundary: keeps synthesizing ahead while the listening time already synthesized
+//(this sentence included) is shorter than needed to synthesize the next one with a margin, within a floor and a cap.
+//Listening time is (audio + pause) / playback rate, so faster playback prefetches more audio.
 async function prefetch(
+  opts: SpeakOptions,
+  estimator: Estimator,
   sentences: Sentence[],
   sentenceIndex: number,
   playbackState: PlaybackState
 ) {
-  let numPhonemesToPrefetch = config.numPhonemesToPrefetch
+  const rate = opts.playbackRate && opts.playbackRate > 0 ? opts.playbackRate : 1
+  const listeningSeconds = (sentence: Sentence, pcmData: PcmData) =>
+    (pcmData.samples.length / pcmData.numChannels / pcmData.sampleRate + sentence.silenceSeconds) / rate
+  const { minLeadSeconds, maxLeadSeconds, safety } = config.prefetch
 
-  //wait until the current phrase has been synthesized before prefetching
-  await sentences[sentenceIndex].getPcmData()
+  //wait until the current sentence has been synthesized before prefetching
+  let lead = listeningSeconds(sentences[sentenceIndex], await sentences[sentenceIndex].getPcmData())
   await wait(playbackState, "resumed")
 
-  while (numPhonemesToPrefetch > 0 && sentenceIndex + 1 < sentences.length) {
-    //advance to the next sentence
-    sentenceIndex++
-
-    //prefetch the phrase
-    await sentences[sentenceIndex].getPcmData()
+  for (let i = sentenceIndex + 1; i < sentences.length; i++) {
+    //always the next sentence; further ones while the lead is short
+    if (i > sentenceIndex + 1) {
+      const nextAudioSeconds = sentences[i].text.length * estimator.secondsPerChar(opts.voiceId)
+      const target = Math.min(maxLeadSeconds, Math.max(minLeadSeconds, safety * estimator.rtf() * nextAudioSeconds))
+      if (lead >= target) break
+    }
+    lead += listeningSeconds(sentences[i], await sentences[i].getPcmData())
     await wait(playbackState, "resumed")
-
-    numPhonemesToPrefetch -= sentences[sentenceIndex].text.length
   }
 }
