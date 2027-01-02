@@ -9,7 +9,10 @@ modifications are exactly the two patches here:
 
 - `neutts.patch` (runtime): ICU data embedded with `#embed` under Emscripten, a missing `<vector>` include,
   WASM SIMD kernels for the matmul chain and the snake activation's sine, and build targets for
-  `neutts_web.c` and the speed bench.
+  `neutts_web.c` and the speed bench. It also has a 4-row Q8_0 matmul kernel for WASM SIMD
+  (`neurun/q8_0_wasm.cpp`, `neurun/wasm.h`, hooked into the llamafile sgemm overlay) and skips mmap under
+  Emscripten. Both come from alexodus's WebAssembly build (github.com/alexodus/neutts, branch runtime-wasm,
+  neuphonic/neutts#150), under the same license.
 - `ggml.patch` (the pinned ggml submodule): selects ggml's WASM SIMD path under Emscripten, exact SIMD
   f16-to-f32 widening, and a SIMD f16 dot product.
 
