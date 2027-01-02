@@ -29,7 +29,7 @@ export default {
   //the Chinese front-end's dictionary, fetched the first time a Chinese voice is used
   chineseDataFile: 'zh_g2p.bin',
 
-  //seconds of audio to synthesize ahead of the playing sentence (at least the next sentence);
+  //seconds of listening time (audio seconds / playback rate) to synthesize ahead of the playing sentence (at least the next sentence);
   //100 phonemes, Piper's setting, are 4.5-6.3 s of audio in Piper's en/de/fr/es voices
   prefetchSeconds: 5,
 

@@ -9,6 +9,8 @@ interface SpeakOptions {
   readonly voiceId: string
   readonly sentenceSilenceSeconds: number
   readonly paragraphSilenceSeconds: number
+  //playback speed: faster playback prefetches proportionally more audio
+  readonly playbackRate?: number
   playAudio: PlayAudio
 }
 
@@ -229,7 +231,7 @@ async function playSentence(
   sentenceIndex: number,
   playbackState: PlaybackState,
 ) {
-  prefetch(sentences, sentenceIndex, playbackState)
+  prefetch(opts, sentences, sentenceIndex, playbackState)
     .catch(err => err.name != "CancellationException" && console.error(err))
 
   const pcmData = await sentences[sentenceIndex].getPcmData()
@@ -250,11 +252,14 @@ async function playSentence(
 
 
 async function prefetch(
+  opts: SpeakOptions,
   sentences: Sentence[],
   sentenceIndex: number,
   playbackState: PlaybackState
 ) {
-  let secondsToPrefetch = config.prefetchSeconds
+  //prefetchSeconds is listening time, so it's scaled to seconds of audio by the playback rate
+  const rate = opts.playbackRate && opts.playbackRate > 0 ? opts.playbackRate : 1
+  let secondsToPrefetch = config.prefetchSeconds * rate
 
   //wait until the current sentence has been synthesized before prefetching
   await sentences[sentenceIndex].getPcmData()
